@@ -292,9 +292,18 @@ class Overlay : Form {
         int times;
         if (look.Heat && count.TryGetValue(k.Id, out times)) trail = Math.Max(trail, times / (float)max);
         Box(g, r, press, trail);
-        if (test && !press && tested.Contains(k.Id))
-          using (var mark = new SolidBrush(bounce.Contains(k.Id) ? Color.FromArgb(230, 140, 0) : Color.FromArgb(30, 150, 60))) g.FillRectangle(mark, r);
+        bool passed = test && tested.Contains(k.Id);
+        if (passed)
+          using (var mark = new SolidBrush(bounce.Contains(k.Id) ? Color.FromArgb(255, 205, 120) : Color.FromArgb(215, 245, 215))) g.FillRectangle(mark, r);
         if (gone) using (var cross = new Pen(Color.Red, 3)) g.DrawLine(cross, r.Left, r.Top, r.Right, r.Bottom);
+        if (passed) {
+          using (var small = new Font("Segoe UI", 11, FontStyle.Bold, GraphicsUnit.Pixel))
+          using (var mid = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Far }) {
+            g.DrawString(k.En, small, Brushes.Black, r.X + 1, r.Y);
+            g.DrawString("Pass", small, Brushes.Blue, r, mid);
+          }
+          continue;
+        }
         bool two = look.Russian && k.Ru != "";
         g.DrawString(k.En, f, press ? hit : two && ru ? dim : on, r.X + 2, r.Y + 1);
         if (two) g.DrawString(k.Ru, f, press ? hit : ru ? on : dim, r, far);
