@@ -37,9 +37,8 @@ public class Look {
   [Category("Ещё"), DisplayName("Нижняя строка")] public bool Status { get; set; }
   [Category("Ещё"), DisplayName("Только клавиши, без фона")] public bool NoBack { get; set; }
   [Category("Ещё"), DisplayName("Тепловая карта")] public bool Heat { get; set; }
-  [Category("Ещё"), DisplayName("Счётчики APM и CPS")] public bool Stats { get; set; }
+  [Category("Ещё"), DisplayName("Счётчики скорости и CPS")] public bool Stats { get; set; }
   [Browsable(false)] public string Hidden { get; set; }
-  [Browsable(false)] public bool NoSurprise { get; set; }
   [Browsable(false)] public bool SeenNav { get; set; }
   [Browsable(false)] public bool SeenNum { get; set; }
   public Look() {
@@ -101,7 +100,9 @@ class Overlay : Form {
   Dictionary<int, int> released = new Dictionary<int, int>();
   string last = "";
   Dictionary<int, int> count = new Dictionary<int, int>();
-  Queue<int> presses = new Queue<int>(), clicks = new Queue<int>();
+  Queue<int> presses = new Queue<int>(), clicks = new Queue<int>(), rclicks = new Queue<int>();
+  HashSet<int> tested = new HashSet<int>(), bounce = new HashSet<int>();
+  bool test; int most;
   bool picking;
   const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
 
@@ -164,6 +165,8 @@ class Overlay : Form {
         if ((fl & 0x80) != 0) { down.Remove(id); released[id] = Environment.TickCount; }
         else {
           if (!down.ContainsKey(id)) {
+            int up; if (released.TryGetValue(id, out up) && Environment.TickCount - up < 30) bounce.Add(id);
+            tested.Add(id); most = Math.Max(most, down.Count + 1);
             int c; count.TryGetValue(id, out c); count[id] = c + 1; presses.Enqueue(Environment.TickCount);
             if (vk == 0x48 && (down.ContainsKey(0x1D) || down.ContainsKey(0x11D)) && (down.ContainsKey(0x38) || down.ContainsKey(0x138)))
               BeginInvoke(new Action(() => Visible = !Visible));
@@ -184,7 +187,8 @@ class Overlay : Form {
   IntPtr Mouse1(int n, IntPtr wp, IntPtr lp) {
     if (n >= 0) {
       int m = (int)wp, data = Marshal.ReadInt32(lp, 8) >> 16;
-      if (m == 0x201 || m == 0x204) clicks.Enqueue(Environment.TickCount);
+      if (m == 0x201) clicks.Enqueue(Environment.TickCount);
+      if (m == 0x204) rclicks.Enqueue(Environment.TickCount);
       if (m == 0x201) mouse.Add(1); if (m == 0x202) mouse.Remove(1);
       if (m == 0x204) mouse.Add(2); if (m == 0x205) mouse.Remove(2);
       if (m == 0x207) mouse.Add(3); if (m == 0x208) mouse.Remove(3);
@@ -208,18 +212,19 @@ class Overlay : Form {
 
   void Apply() {
     look.Fix(); keys.Clear();
-    bool compact = look.Layout == Вид.Компактная, auto = look.Layout == Вид.Авто;
-    bool nav = look.Layout == Вид.Полная || look.Layout == Вид.БезЦифрового || (auto && look.SeenNav);
-    bool num = look.Layout == Вид.Полная || (auto && look.SeenNum);
-    int o = compact ? 0 : 1; float width = 0; bool game = look.Layout == Вид.Игровая;
-    if (look.Keyboard && game) {
+    Вид v = test ? Вид.Полная : look.Layout; bool board = look.Keyboard || test;
+    bool compact = v == Вид.Компактная, auto = v == Вид.Авто;
+    bool nav = v == Вид.Полная || v == Вид.БезЦифрового || (auto && look.SeenNav);
+    bool num = v == Вид.Полная || (auto && look.SeenNum);
+    int o = compact ? 0 : 1; float width = 0; bool game = v == Вид.Игровая;
+    if (board && game) {
       Row(0, 0, "1|Esc 2|1 3|2 4|3 5|4 6|5 7|6");
       Row(0, 1, "F|Tab||1.5 10|Q|Й 11|W|Ц 12|E|У 13|R|К 14|T|Е");
       Row(0, 2, "3A|Caps||1.75 1E|A|Ф 1F|S|Ы 20|D|В 21|F|А 22|G|П");
       Row(0, 3, "2A|Shift||2.25 2C|Z|Я 2D|X|Ч 2E|C|С 2F|V|М");
       Row(0, 4, "1D|Ctrl||1.25 15B|Win||1.25 38|Alt||1.25 39|Space||3");
       width = 7;
-    } else if (look.Keyboard) {
+    } else if (board) {
       if (!compact) Row(0, 0, "1|Esc _|1 3B|F1 3C|F2 3D|F3 3E|F4 _|.5 3F|F5 40|F6 41|F7 42|F8 _|.5 43|F9 44|F10 57|F11 58|F12");
       Row(0, o, (compact ? "1|Esc" : "29|`|Ё") + " 2|1 3|2 4|3 5|4 6|5 7|6 8|7 9|8 A|9 B|0 C|- D|= E|Back||2");
       Row(0, o+1, @"F|Tab||1.5 10|Q|Й 11|W|Ц 12|E|У 13|R|К 14|T|Е 15|Y|Н 16|U|Г 17|I|Ш 18|O|Щ 19|P|З 1A|[|Х 1B|]|Ъ 2B|\||1.5");
@@ -240,7 +245,7 @@ class Overlay : Form {
       }
     }
     w = Math.Max(4, width + (look.Mouse ? 4.5f : 0)) * 40 + 12;
-    h = (look.Keyboard ? (compact || game ? 5 : 6) : 5) * 40 + (look.Status ? 30 : 12);
+    h = (board ? (compact || game ? 5 : 6) : 5) * 40 + (look.Status || test ? 30 : 12);
     if (look.MouseLeft && look.Mouse) foreach (var k in keys) k.R.X += 180;
     Size = new Size((int)(w * look.Scale), (int)(h * look.Scale));
     Opacity = Math.Min(0.99, look.Opacity / 100.0); BackColor = look.Back;
@@ -265,7 +270,8 @@ class Overlay : Form {
   protected override void OnPaint(PaintEventArgs e) {
     var g = e.Graphics; g.ScaleTransform(look.Scale, look.Scale); g.SmoothingMode = SmoothingMode.AntiAlias;
     g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
-    while (presses.Count > 0 && Environment.TickCount - presses.Peek() > 60000) presses.Dequeue();
+    while (presses.Count > 0 && Environment.TickCount - presses.Peek() > 1000) presses.Dequeue();
+    while (rclicks.Count > 0 && Environment.TickCount - rclicks.Peek() > 1000) rclicks.Dequeue();
     while (clicks.Count > 0 && Environment.TickCount - clicks.Peek() > 1000) clicks.Dequeue();
     var off = new List<string>(look.Hidden.Split(','));
     int max = 1; foreach (var c in count.Values) max = Math.Max(max, c);
@@ -279,13 +285,15 @@ class Overlay : Form {
     using (var on = new SolidBrush(look.Text)) using (var dim = new SolidBrush(Color.FromArgb(110, look.Text))) {
       foreach (var k in keys) {
         bool gone = off.Contains(k.Id.ToString());
-        if (gone && !picking) continue;
+        if (gone && !picking && !test) continue;
         var r = k.R; r.Inflate(-look.Gap / 2f, -look.Gap / 2f);
         bool press = down.ContainsKey(k.Id); int t; float trail = 0;
         if (look.Fade > 0 && released.TryGetValue(k.Id, out t)) trail = Math.Max(0, 1 - (Environment.TickCount - t) / (float)look.Fade);
         int times;
         if (look.Heat && count.TryGetValue(k.Id, out times)) trail = Math.Max(trail, times / (float)max);
         Box(g, r, press, trail);
+        if (test && !press && tested.Contains(k.Id))
+          using (var mark = new SolidBrush(bounce.Contains(k.Id) ? Color.FromArgb(230, 140, 0) : Color.FromArgb(30, 150, 60))) g.FillRectangle(mark, r);
         if (gone) using (var cross = new Pen(Color.Red, 3)) g.DrawLine(cross, r.Left, r.Top, r.Right, r.Bottom);
         bool two = look.Russian && k.Ru != "";
         g.DrawString(k.En, f, press ? hit : two && ru ? dim : on, r.X + 2, r.Y + 1);
@@ -294,8 +302,8 @@ class Overlay : Form {
       if (look.Mouse) {
         float x = look.MouseLeft ? 8 : w - 4 * 40 - 8;
         bool scr = Environment.TickCount - wheelTime < 200;
-        Box(g, new RectangleF(x, 6, 62, 70), mouse.Contains(1)); g.DrawString("ЛКМ", f, on, x + 14, 30);
-        Box(g, new RectangleF(x + 96, 6, 62, 70), mouse.Contains(2)); g.DrawString("ПКМ", f, on, x + 110, 30);
+        Box(g, new RectangleF(x, 6, 62, 70), mouse.Contains(1)); g.DrawString("ЛКМ", f, on, x + 14, 22); if (look.Stats) g.DrawString(clicks.Count + " CPS", f, on, x + 6, 48);
+        Box(g, new RectangleF(x + 96, 6, 62, 70), mouse.Contains(2)); g.DrawString("ПКМ", f, on, x + 110, 22); if (look.Stats) g.DrawString(rclicks.Count + " CPS", f, on, x + 102, 48);
         Box(g, new RectangleF(x + 66, 6, 26, 70), mouse.Contains(3) || scr);
         g.DrawString(scr ? (wheel > 0 ? "↑" : "↓") : "●", f, on, x + 71, 32);
         Box(g, new RectangleF(x, 82, 40, 36), mouse.Contains(5)); g.DrawString("X2", f, on, x + 10, 91);
@@ -304,18 +312,10 @@ class Overlay : Form {
         using (var pen = new Pen(look.Hit, 4)) g.DrawLine(pen, x + 106, 134, x + 106 + dx, 134 + dy);
         g.FillEllipse(on, x + 100 + dx, 128 + dy, 12, 12);
       }
-      if (look.Status) g.DrawString("Кнопок мыши: " + SystemInformation.MouseButtons + "  " + (ru ? "RU" : lang == 9 ? "EN" : "") + "  " + (look.Stats ? "APM " + presses.Count + "  CPS " + clicks.Count + "  " : "") +
+      if (look.Status || test) g.DrawString("Кнопок мыши: " + SystemInformation.MouseButtons + "  " + (ru ? "RU" : lang == 9 ? "EN" : "") + "  " + (look.Stats ? "Нажато: " + down.Count + "  Скорость: " + presses.Count + "/с  " : "") +
+        (test ? "Проверено " + keys.FindAll(k => tested.Contains(k.Id)).Count + "/" + keys.Count + "  Макс. сразу: " + most + "  " : "") +
         (picking ? "ВЫБОР: щёлкайте по клавишам, готово в меню (ПКМ)" : other), f, on, 6, h - 22);
       g.DrawString("◢", f, dim, w - 16, h - 18);
-      if (!look.NoSurprise) {
-        int month = DateTime.Now.Month; bool winter = month == 12 || month <= 2;
-        using (var flake = new SolidBrush(Color.FromArgb(150, winter ? Color.White : look.Hit)))
-          for (int i = 0; i < 45; i++) {
-            float y = (Environment.TickCount / (25f + i % 5 * 9) + i * 53) % h;
-            float x = (i * 97 % (int)w) + (float)Math.Sin(y / 25 + i) * 6;
-            g.FillEllipse(flake, x, y, 2 + i % 3, 2 + i % 3);
-          }
-      }
     }
   }
 
@@ -387,8 +387,8 @@ class Overlay : Form {
     menu.Items.Add("Спрятать / показать (Ctrl+Alt+H)", null, (s, e) => Visible = !Visible);
     var auto = new ToolStripMenuItem("Запускать вместе с Windows", null, (s, e) => AutoStart(true));
     auto.Checked = AutoStart(false); menu.Items.Add(auto);
-    var fun = new ToolStripMenuItem("✨ Сюрприз", null, (s, e) => { look.NoSurprise = !look.NoSurprise; Save(); });
-    fun.Checked = !look.NoSurprise; menu.Items.Add(fun);
+    menu.Items.Add(test ? "Закончить проверку клавиатуры" : "Проверка клавиатуры", null, (s, e) => {
+      test = !test; tested.Clear(); bounce.Clear(); most = 0; Apply(); });
     menu.Items.Add("Выход", null, (s, e) => Close());
   }
 
