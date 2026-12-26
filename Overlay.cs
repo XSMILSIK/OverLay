@@ -294,12 +294,12 @@ class Overlay : Form {
         Box(g, r, press, trail);
         bool passed = test && tested.Contains(k.Id);
         if (passed)
-          using (var mark = new SolidBrush(bounce.Contains(k.Id) ? Color.FromArgb(255, 205, 120) : Color.FromArgb(215, 245, 215))) g.FillRectangle(mark, r);
+          using (var mark = new SolidBrush(bounce.Contains(k.Id) ? Color.FromArgb(230, 140, 0) : Color.FromArgb(30, 150, 60))) g.FillRectangle(mark, r);
         if (gone) using (var cross = new Pen(Color.Red, 3)) g.DrawLine(cross, r.Left, r.Top, r.Right, r.Bottom);
         if (passed) {
           using (var small = new Font("Segoe UI", 11, FontStyle.Bold, GraphicsUnit.Pixel))
           using (var mid = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Far }) {
-            g.DrawString(k.En, small, Brushes.Black, r.X + 1, r.Y);
+            g.DrawString(k.En, small, Brushes.White, r.X + 1, r.Y);
             g.DrawString("Pass", small, Brushes.Blue, r, mid);
           }
           continue;
