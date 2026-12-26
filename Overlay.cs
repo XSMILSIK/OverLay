@@ -10,7 +10,7 @@ using System.Text;
 using System.Threading;
 using System.Windows.Forms;
 
-public enum Вид { Авто, Полная, БезЦифрового, Компактная }
+public enum Вид { Авто, Полная, БезЦифрового, Компактная, Игровая }
 
 public class Look {
   [DisplayName("Размер (0.5-3)")] public float Scale { get; set; }
@@ -25,10 +25,22 @@ public class Look {
   [DisplayName("Цвет букв")] public Color Text { get; set; }
   [DisplayName("Цвет нажатия")] public Color Hit { get; set; }
   [DisplayName("Пропускать клики насквозь")] public bool ClickThrough { get; set; }
+  [Category("Ещё"), DisplayName("Шрифт")] [TypeConverter(typeof(FontConverter.FontNameConverter))] public string FontName { get; set; }
+  [Category("Ещё"), DisplayName("Размер букв (6-20)")] public float FontSize { get; set; }
+  [Category("Ещё"), DisplayName("Зазор между клавишами (0-10)")] public int Gap { get; set; }
+  [Category("Ещё"), DisplayName("Толщина рамки (0-5)")] public int Border { get; set; }
+  [Category("Ещё"), DisplayName("Цвет рамки")] public Color BorderColor { get; set; }
+  [Category("Ещё"), DisplayName("Цвет букв при нажатии")] public Color HitText { get; set; }
+  [Category("Ещё"), DisplayName("Шлейф после нажатия, мс (0-2000)")] public int Fade { get; set; }
+  [Category("Ещё"), DisplayName("Чувствительность мыши (10-500)")] public int Sens { get; set; }
+  [Category("Ещё"), DisplayName("Мышь слева")] public bool MouseLeft { get; set; }
+  [Category("Ещё"), DisplayName("Нижняя строка")] public bool Status { get; set; }
+  [Category("Ещё"), DisplayName("Только клавиши, без фона")] public bool NoBack { get; set; }
   [Browsable(false)] public bool SeenNav { get; set; }
   [Browsable(false)] public bool SeenNum { get; set; }
   public Look() {
     Scale = 1; Opacity = 90; Keyboard = Mouse = Russian = true; Round = 6;
+    FontName = "Segoe UI"; FontSize = 12; Sens = 100; Status = true; BorderColor = Color.Gray; HitText = Color.White;
     Back = Color.FromArgb(24,24,28); Key = Color.FromArgb(52,52,60); Text = Color.White; Hit = Color.OrangeRed;
   }
   public string Write() {
@@ -46,6 +58,9 @@ public class Look {
   public void Fix() {
     if (!(Scale >= 0.5f)) Scale = 0.5f; if (Scale > 3) Scale = 3;
     Opacity = Math.Max(20, Math.Min(100, Opacity)); Round = Math.Max(0, Math.Min(18, Round));
+    if (!(FontSize >= 6)) FontSize = 6; if (FontSize > 20) FontSize = 20;
+    Gap = Math.Max(0, Math.Min(10, Gap)); Border = Math.Max(0, Math.Min(5, Border));
+    Fade = Math.Max(0, Math.Min(2000, Fade)); Sens = Math.Max(10, Math.Min(500, Sens));
   }
 }
 
@@ -77,6 +92,10 @@ class Overlay : Form {
   Form settings; NotifyIcon tray; ContextMenuStrip menu = new ContextMenuStrip();
   static string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "KeyOverlay");
   static string file = Path.Combine(dir, "settings.txt");
+  static string presets = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "KeyOverlay Presets");
+  static string spare = Path.Combine(presets, "_аварийная копия.cfg");
+  Dictionary<int, int> released = new Dictionary<int, int>();
+  string last = "";
 
   protected override bool ShowWithoutActivation { get { return true; } }
   protected override CreateParams CreateParams { get {
@@ -87,7 +106,8 @@ class Overlay : Form {
   Overlay() {
     FormBorderStyle = FormBorderStyle.None; StartPosition = FormStartPosition.Manual;
     TopMost = true; ShowInTaskbar = false; DoubleBuffered = true; Location = new Point(40, 40);
-    Load1(); Apply();
+    Load1(); look.ClickThrough = false; LoadPresets(); Apply();
+    Microsoft.Win32.SystemEvents.SessionEnding += (s, e) => Save();
     tray = new NotifyIcon { Icon = SystemIcons.Application, Text = "KeyOverlay", Visible = true, ContextMenuStrip = menu };
     menu.Opening += (s, e) => { BuildMenu(); e.Cancel = false; };
     BuildMenu();
@@ -99,7 +119,8 @@ class Overlay : Form {
       dx *= 0.85f; dy *= 0.85f;
       foreach (var id in new List<int>(down.Keys))
         if (Environment.TickCount - down[id][1] > 700 && (GetAsyncKeyState(down[id][0]) & 0x8000) == 0) down.Remove(id);
-      if (++n % 30 == 0 && !menu.Visible && (settings == null || settings.IsDisposed))
+      if (++n % 300 == 0) Save();
+      if (n % 6 == 0 && !menu.Visible && (settings == null || settings.IsDisposed))
         SetWindowPos(Handle, (IntPtr)(-1), 0, 0, 0, 0, 0x13);
       Invalidate();
     };
@@ -117,8 +138,8 @@ class Overlay : Form {
     if (m.Msg == 0xFF) {
       uint size = 64; var b = new byte[64]; int head = 8 + 2 * IntPtr.Size;
       if (GetRawInputData(m.LParam, 0x10000003, b, ref size, (uint)head) != uint.MaxValue && (b[head] & 1) == 0) {
-        dx = Math.Max(-40, Math.Min(40, dx + BitConverter.ToInt32(b, head + 12) * 0.5f));
-        dy = Math.Max(-40, Math.Min(40, dy + BitConverter.ToInt32(b, head + 16) * 0.5f));
+        dx = Math.Max(-40, Math.Min(40, dx + BitConverter.ToInt32(b, head + 12) * look.Sens / 200f));
+        dy = Math.Max(-40, Math.Min(40, dy + BitConverter.ToInt32(b, head + 16) * look.Sens / 200f));
       }
     }
     base.WndProc(ref m);
@@ -131,7 +152,7 @@ class Overlay : Form {
       if (vk == 0x13) id = 0x200; else if (vk == 0x90) id = 0x45; else if (vk == 0xA1) id = 0x36; else if (vk == 0x2C) id = 0x137;
       bool fake = sc > 0xFF || id == 0x12A || id == 0x136;
       if (!fake) {
-        if ((fl & 0x80) != 0) down.Remove(id);
+        if ((fl & 0x80) != 0) { down.Remove(id); released[id] = Environment.TickCount; }
         else {
           down[id] = new[] { vk, Environment.TickCount };
           if (!keys.Exists(k => k.Id == id)) {
@@ -175,8 +196,15 @@ class Overlay : Form {
     bool compact = look.Layout == Вид.Компактная, auto = look.Layout == Вид.Авто;
     bool nav = look.Layout == Вид.Полная || look.Layout == Вид.БезЦифрового || (auto && look.SeenNav);
     bool num = look.Layout == Вид.Полная || (auto && look.SeenNum);
-    int o = compact ? 0 : 1; float width = 0;
-    if (look.Keyboard) {
+    int o = compact ? 0 : 1; float width = 0; bool game = look.Layout == Вид.Игровая;
+    if (look.Keyboard && game) {
+      Row(0, 0, "1|Esc 2|1 3|2 4|3 5|4 6|5 7|6");
+      Row(0, 1, "F|Tab||1.5 10|Q|Й 11|W|Ц 12|E|У 13|R|К 14|T|Е");
+      Row(0, 2, "3A|Caps||1.75 1E|A|Ф 1F|S|Ы 20|D|В 21|F|А 22|G|П");
+      Row(0, 3, "2A|Shift||2.25 2C|Z|Я 2D|X|Ч 2E|C|С 2F|V|М");
+      Row(0, 4, "1D|Ctrl||1.25 15B|Win||1.25 38|Alt||1.25 39|Space||3");
+      width = 7;
+    } else if (look.Keyboard) {
       if (!compact) Row(0, 0, "1|Esc _|1 3B|F1 3C|F2 3D|F3 3E|F4 _|.5 3F|F5 40|F6 41|F7 42|F8 _|.5 43|F9 44|F10 57|F11 58|F12");
       Row(0, o, (compact ? "1|Esc" : "29|`|Ё") + " 2|1 3|2 4|3 5|4 6|5 7|6 8|7 9|8 A|9 B|0 C|- D|= E|Back||2");
       Row(0, o+1, @"F|Tab||1.5 10|Q|Й 11|W|Ц 12|E|У 13|R|К 14|T|Е 15|Y|Н 16|U|Г 17|I|Ш 18|O|Щ 19|P|З 1A|[|Х 1B|]|Ъ 2B|\||1.5");
@@ -197,19 +225,25 @@ class Overlay : Form {
       }
     }
     w = Math.Max(4, width + (look.Mouse ? 4.5f : 0)) * 40 + 12;
-    h = (look.Keyboard ? (compact ? 5 : 6) : 5) * 40 + 30;
+    h = (look.Keyboard ? (compact || game ? 5 : 6) : 5) * 40 + (look.Status ? 30 : 12);
+    if (look.MouseLeft && look.Mouse) foreach (var k in keys) k.R.X += 180;
     Size = new Size((int)(w * look.Scale), (int)(h * look.Scale));
     Opacity = Math.Min(0.99, look.Opacity / 100.0); BackColor = look.Back;
+    TransparencyKey = look.NoBack ? look.Back : Color.Empty;
     if (IsHandleCreated) UpdateStyles();
     Invalidate();
   }
 
-  void Box(Graphics g, RectangleF r, bool on) {
+  static Color Mix(Color a, Color b, float t) {
+    return Color.FromArgb((int)(a.R + (b.R - a.R) * t), (int)(a.G + (b.G - a.G) * t), (int)(a.B + (b.B - a.B) * t));
+  }
+  void Box(Graphics g, RectangleF r, bool on, float trail = 0) {
     float d = Math.Max(1, Math.Min(look.Round * 2, Math.Min(r.Width, r.Height)));
-    using (var p = new GraphicsPath()) using (var b = new SolidBrush(on ? look.Hit : look.Key)) {
+    using (var p = new GraphicsPath()) using (var b = new SolidBrush(on ? look.Hit : Mix(look.Key, look.Hit, trail))) {
       p.AddArc(r.X, r.Y, d, d, 180, 90); p.AddArc(r.Right - d, r.Y, d, d, 270, 90);
       p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90); p.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
       p.CloseFigure(); g.FillPath(b, p);
+      if (look.Border > 0) using (var pen = new Pen(look.BorderColor, look.Border)) g.DrawPath(pen, p);
     }
   }
 
@@ -218,16 +252,23 @@ class Overlay : Form {
     g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
     int lang = (int)((long)GetKeyboardLayout(GetWindowThreadProcessId(GetForegroundWindow(), IntPtr.Zero)) & 0x3FF);
     bool ru = lang == 0x19;
-    using (var f = new Font("Segoe UI", 12, FontStyle.Bold, GraphicsUnit.Pixel))
+    Font font;
+    try { font = new Font(look.FontName, look.FontSize, FontStyle.Bold, GraphicsUnit.Pixel); }
+    catch { font = new Font("Segoe UI", look.FontSize, FontStyle.Bold, GraphicsUnit.Pixel); }
+    using (var f = font) using (var far = new StringFormat { Alignment = StringAlignment.Far, LineAlignment = StringAlignment.Far })
+    using (var hit = new SolidBrush(look.HitText))
     using (var on = new SolidBrush(look.Text)) using (var dim = new SolidBrush(Color.FromArgb(110, look.Text))) {
       foreach (var k in keys) {
-        Box(g, k.R, down.ContainsKey(k.Id));
+        var r = k.R; r.Inflate(-look.Gap / 2f, -look.Gap / 2f);
+        bool press = down.ContainsKey(k.Id); int t; float trail = 0;
+        if (look.Fade > 0 && released.TryGetValue(k.Id, out t)) trail = Math.Max(0, 1 - (Environment.TickCount - t) / (float)look.Fade);
+        Box(g, r, press, trail);
         bool two = look.Russian && k.Ru != "";
-        g.DrawString(k.En, f, two && ru ? dim : on, k.R.X + 3, k.R.Y + 2);
-        if (two) g.DrawString(k.Ru, f, ru ? on : dim, k.R.Right - 17, k.R.Bottom - 18);
+        g.DrawString(k.En, f, press ? hit : two && ru ? dim : on, r.X + 2, r.Y + 1);
+        if (two) g.DrawString(k.Ru, f, press ? hit : ru ? on : dim, r, far);
       }
       if (look.Mouse) {
-        float x = w - 4 * 40 - 8;
+        float x = look.MouseLeft ? 8 : w - 4 * 40 - 8;
         bool scr = Environment.TickCount - wheelTime < 200;
         Box(g, new RectangleF(x, 6, 62, 70), mouse.Contains(1)); g.DrawString("ЛКМ", f, on, x + 14, 30);
         Box(g, new RectangleF(x + 96, 6, 62, 70), mouse.Contains(2)); g.DrawString("ПКМ", f, on, x + 110, 30);
@@ -239,7 +280,7 @@ class Overlay : Form {
         using (var pen = new Pen(look.Hit, 4)) g.DrawLine(pen, x + 106, 134, x + 106 + dx, 134 + dy);
         g.FillEllipse(on, x + 100 + dx, 128 + dy, 12, 12);
       }
-      g.DrawString("Кнопок мыши: " + SystemInformation.MouseButtons + "  " + (ru ? "RU" : lang == 9 ? "EN" : "") + "  " + other, f, on, 6, h - 22);
+      if (look.Status) g.DrawString("Кнопок мыши: " + SystemInformation.MouseButtons + "  " + (ru ? "RU" : lang == 9 ? "EN" : "") + "  " + other, f, on, 6, h - 22);
       g.DrawString("◢", f, dim, w - 16, h - 18);
     }
   }
@@ -264,7 +305,8 @@ class Overlay : Form {
 
   void BuildMenu() {
     menu.Items.Clear();
-    menu.Items.Add("Настройки…", null, (s, e) => Settings());
+    menu.Items.Add("Редактор пресетов / настройки…", null, (s, e) => Settings());
+    LoadPresets();
     var list = new ToolStripMenuItem("Пресеты"); var del = new ToolStripMenuItem("Удалить свой пресет");
     var built = new Dictionary<string, Look> {
       { "Тёмный", new Look() },
@@ -273,51 +315,97 @@ class Overlay : Form {
       { "Ретро-терминал", P("#000000", "#0c1f0c", "#33ff33", "#1c8c1c", 0, 85, Вид.Авто) },
       { "Стример (маленький, прозрачный)", P("#101010", "#333333", "#ffffff", "#9146ff", 6, 55, Вид.Компактная) },
       { "Только мышь", P("#202830", "#394856", "#ffffff", "#ffb000", 18, 80, Вид.Авто) } };
+    built.Add("Океан", P("#04263b", "#0b4f6c", "#e0fbfc", "#00b4d8", 12, 90, Вид.Полная));
+    built.Add("Лава", P("#1a0500", "#4a1003", "#ffd8a8", "#ff4800", 4, 92, Вид.Авто));
+    built.Add("Розовый", P("#ffe5ec", "#ffb3c6", "#4a1025", "#fb6f92", 18, 95, Вид.БезЦифрового));
+    built.Add("Киберпанк", P("#0d0d0d", "#1f1f1f", "#fcee0a", "#ff003c", 0, 92, Вид.Авто));
+    built.Add("Золото", P("#14110a", "#2b2412", "#ffd700", "#b8860b", 9, 92, Вид.Полная));
+    built.Add("Игровой WASD", P("#101418", "#263038", "#ffffff", "#00c853", 7, 80, Вид.Игровая));
+    built.Add("Без фона, только клавиши", P("#010203", "#2a2a2a", "#ffffff", "#ff8800", 8, 80, Вид.Авто));
+    built.Add("Высокий контраст", P("#000000", "#222222", "#ffffff", "#0066ff", 2, 99, Вид.Полная));
+    built["Без фона, только клавиши"].NoBack = true;
+    built["Киберпанк"].Border = 2; built["Киберпанк"].BorderColor = Color.Cyan; built["Киберпанк"].Fade = 500;
     built["Только мышь"].Keyboard = false; built["Стример (маленький, прозрачный)"].Scale = 0.7f;
     foreach (var p in built) { var l = p.Value; list.DropDownItems.Add(p.Key, null, (s, e) => Use(l)); }
     foreach (var p in mine) {
       var l = p.Value; var name = p.Key;
       list.DropDownItems.Add("★ " + name, null, (s, e) => Use(l));
-      del.DropDownItems.Add(name, null, (s, e) => { mine.Remove(name); Save(); });
+      del.DropDownItems.Add(name, null, (s, e) => { mine.Remove(name); try { File.Delete(Path.Combine(presets, name + ".txt")); } catch { } });
     }
     menu.Items.Add(list);
     menu.Items.Add("Сохранить как свой пресет…", null, (s, e) => SaveAs());
     if (mine.Count > 0) menu.Items.Add(del);
     menu.Items.Add(look.ClickThrough ? "Выключить «клики насквозь»" : "Клики насквозь (вернуть: значок у часов)", null,
       (s, e) => { look.ClickThrough = !look.ClickThrough; Apply(); Save(); });
+    menu.Items.Add("Папка с пресетами", null, (s, e) => Folder());
     menu.Items.Add("Выход", null, (s, e) => Close());
   }
 
   void Settings() {
     if (settings != null) settings.Close();
-    settings = new Form { Text = "Настройки (сохраняются сразу)", Size = new Size(460, 520), TopMost = true, StartPosition = FormStartPosition.CenterScreen };
+    settings = new Form { Text = "Редактор (всё сохраняется сразу)", Size = new Size(560, 680), TopMost = true, StartPosition = FormStartPosition.CenterScreen };
     var grid = new PropertyGrid { Dock = DockStyle.Fill, SelectedObject = look, PropertySort = PropertySort.NoSort };
     grid.PropertyValueChanged += (s, e) => { Apply(); Save(); grid.Refresh(); };
-    settings.Controls.Add(grid); settings.Show();
+    var bar = new FlowLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true };
+    AddButton(bar, "Сохранить как пресет", () => SaveAs());
+    AddButton(bar, "Открыть пресет из файла", () => {
+      using (var d = new OpenFileDialog { InitialDirectory = presets, Filter = "Пресеты|*.txt" })
+        if (d.ShowDialog() == DialogResult.OK) Use(ReadLook(d.FileName));
+    });
+    AddButton(bar, "Папка пресетов", () => Folder());
+    AddButton(bar, "Сбросить", () => Use(new Look()));
+    settings.Controls.Add(grid); settings.Controls.Add(bar); settings.Show();
   }
 
+  static void AddButton(Control bar, string text, Action act) {
+    var b = new Button { Text = text, AutoSize = true }; b.Click += (s, e) => act(); bar.Controls.Add(b);
+  }
+  void Folder() {
+    try { Directory.CreateDirectory(presets); System.Diagnostics.Process.Start(presets); } catch (Exception ex) { other = ex.Message; }
+  }
+  static Look ReadLook(string path) {
+    var l = new Look();
+    try { foreach (var line in File.ReadAllLines(path)) l.Read(line); } catch { }
+    return l;
+  }
+  void LoadPresets() {
+    try {
+      Directory.CreateDirectory(presets);
+      foreach (var p in mine) { var path = Path.Combine(presets, p.Key + ".txt"); if (!File.Exists(path)) Atomic(path, p.Value.Write()); }
+      mine.Clear();
+      foreach (var path in Directory.GetFiles(presets, "*.txt")) mine[Path.GetFileNameWithoutExtension(path)] = ReadLook(path);
+    } catch (Exception ex) { other = "Пресеты: " + ex.Message; }
+  }
   void SaveAs() {
     var f = new Form { Text = "Название пресета", ClientSize = new Size(300, 75), TopMost = true, StartPosition = FormStartPosition.CenterScreen };
     var box = new TextBox { Left = 10, Top = 10, Width = 280 };
     var ok = new Button { Text = "Сохранить", Left = 190, Top = 40, Width = 100, DialogResult = DialogResult.OK };
     f.Controls.Add(box); f.Controls.Add(ok); f.AcceptButton = ok;
-    if (f.ShowDialog() == DialogResult.OK && box.Text.Trim() != "") { mine[box.Text.Trim()] = look.Copy(); Save(); }
+    if (f.ShowDialog() != DialogResult.OK) return;
+    var name = string.Join("_", box.Text.Trim().Split(Path.GetInvalidFileNameChars()));
+    if (name == "") return;
+    try { Directory.CreateDirectory(presets); Atomic(Path.Combine(presets, name + ".txt"), look.Write()); LoadPresets(); }
+    catch (Exception ex) { MessageBox.Show("Не сохранено: " + ex.Message); }
+  }
+
+  static void Atomic(string path, string text) {
+    var bytes = Encoding.UTF8.GetBytes(text); var tmp = path + ".tmp";
+    using (var fs = new FileStream(tmp, FileMode.Create)) { fs.Write(bytes, 0, bytes.Length); fs.Flush(true); }
+    if (File.Exists(path)) File.Replace(tmp, path, path + ".bak"); else File.Move(tmp, path);
   }
 
   void Save() {
     try {
-      Directory.CreateDirectory(dir);
-      var s = new StringBuilder("[current]\r\n" + look.Write() + "[pos]\r\n" + Left + ";" + Top + "\r\n");
-      foreach (var p in mine) s.Append("[preset]" + p.Key + "\r\n" + p.Value.Write());
-      s.Append("#end");
-      var bytes = Encoding.UTF8.GetBytes(s.ToString()); var tmp = file + ".tmp";
-      using (var fs = new FileStream(tmp, FileMode.Create)) { fs.Write(bytes, 0, bytes.Length); fs.Flush(true); }
-      if (File.Exists(file)) File.Replace(tmp, file, file + ".bak"); else File.Move(tmp, file);
+      var text = "[current]\r\n" + look.Write() + "[pos]\r\n" + Left + ";" + Top + "\r\n#end";
+      if (text == last) return;
+      Directory.CreateDirectory(dir); Atomic(file, text);
+      Directory.CreateDirectory(presets); Atomic(spare, text);
+      last = text;
     } catch (Exception ex) { other = "Не сохранено: " + ex.Message; }
   }
 
   void Load1() {
-    foreach (var path in new[] { file, file + ".bak" }) {
+    foreach (var path in new[] { file, file + ".bak", spare, spare + ".bak" }) {
       try {
         var text = File.ReadAllText(path); if (!text.EndsWith("#end")) continue;
         Look target = look; bool pos = false;
